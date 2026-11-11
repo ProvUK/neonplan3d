@@ -1,6 +1,7 @@
 // Data model shared by editor, 3D view and backend (see custom_components/neonplan3d/schema.py).
 // Units are metres; x grows to the right, z grows downwards (as in the 2D editor).
 
+import type { CardConfig } from "./card-config.ts";
 import { packItem } from "./packs.ts";
 import type { LampModel } from "./viewer/viewer3d.ts";
 
@@ -26,6 +27,8 @@ export interface Room {
   /** Further names the voice answers to ("Stube", "Lounge"). */
   aliases?: string[];
   area_id: string | null;
+  /** The script, button or scene that sends the robot vacuum to clean this room ("🧹 Clean", "vacuum here"). */
+  cleaning?: string | null;
   /** The camera the room opens with when it is tapped in 3D (null: framed from above). */
   start_view?: StartView | null;
   points: Vec2[];
@@ -61,6 +64,8 @@ export interface Room {
    * into parts of their own (each with its own height), e.g. a 2.5 m wall next to a 1.7 m one in line.
    */
   wall_splits?: (number[] | null)[];
+  /** What a module keeps for this room (a speaker for the announcements …), by the module's id. */
+  mods?: ModuleData | null;
 }
 
 export type OpeningType = "door" | "window" | "garage" | "gate";
@@ -96,6 +101,8 @@ export interface Opening {
   leaves: 1 | 2;
   /** Doors swing into their room ("in") or to the other side ("out"). */
   swing: "in" | "out";
+  /** Windows: hung at the top, the bottom opening outwards (#327, common in Scandinavia); open and tilted look alike. */
+  top_hung?: boolean;
   /** Look of the door or window (null = automatic: a front door in an exterior wall, else a room door). */
   style?: OpeningStyle | null;
   /** One sidelight: on the hinge side instead of opposite the hinge. */
@@ -137,6 +144,8 @@ export interface Opening {
   well?: boolean;
   /** How far the light well's rim and grate stand above the ground in m (null = level with it), e.g. above gravel. */
   well_rim?: number | null;
+  /** How far the light well reaches out from the wall in m (null = 0.8 m), e.g. to stay within a path (#890). */
+  well_depth?: number | null;
   /** Highlight in 3D while open (null, default) or while closed (a WC or a child's room door). */
   mark?: "closed" | null;
   /**
@@ -172,6 +181,8 @@ export interface Gang {
 export interface Furniture {
   /** Fixed against moving by accident. */
   locked?: boolean | null;
+  /** Shown in 3D only while an entity is in a state (decoration for a season, show-if.ts); the editor always shows it. */
+  show_if?: { entity: string; state?: string | null } | null;
   /** Furniture block: items with the same group id are selected, moved and turned together (a kitchen, a wall unit). */
   group?: string | null;
   /** Pool Pro, sand filter: the six-way valve's position (null = filter). */
@@ -200,6 +211,8 @@ export interface Furniture {
    * signal (yellow: water) does not show its other colours here. Null: every colour.
    */
   only_color?: string | null;
+  /** Lamps: always drawn in this colour ("#rrggbb"), whatever the light reports – on/off and brightness still follow it (#977). Null: the light's colour. */
+  glow_color?: string | null;
   /** With a power sensor: the item counts as running above this many watts (null = the default, 10 W). */
   run_w?: number | null;
   /** Awning: the fabric's fall in degrees (null = 12°). */
@@ -224,6 +237,19 @@ export interface Furniture {
   bin_match?: string | null;
   /** Haushalt Pro: an entity that is on while the bin is out (input_boolean, switch, binary_sensor; null = none). */
   bin_out?: EntityRef;
+  /** Digital picture frames: what the frame's face shows (null = nothing, a dark pane). */
+  frame_kind?: "calendar" | "camera" | "media" | "person" | "photo" | "weather" | "todo" | "board" | "persons" | null;
+  /**
+   * Digital picture frames: where it comes from – calendar entities (several separated by commas), a camera, a media
+   * player, a person, a weather entity, or for a photo an http(s) URL or a stored picture (see pictureUrl).
+   */
+  frame_source?: string | null;
+  /** Camera frame: an entity (doorbell, motion, event) that pops the frame up large, or "detect" for the camera's own detections. */
+  frame_trigger?: string | null;
+  /** Calendar and board: minutes before an event an announcement and a note remind of it (null = none). */
+  frame_remind?: number | null;
+  /** Photo slideshow: seconds per picture (null = 30). */
+  frame_interval?: number | null;
   /** Haushalt Pro, mailbox: the sensor of the door it is emptied through (post counts until it opens). */
   mailbox_door?: EntityRef;
   /** Haushalt Pro, plant: a plant.* entity or a soil moisture sensor; thirsty below `moisture_min`. */
@@ -271,6 +297,8 @@ export interface Furniture {
   /** Energie Pro, inverter: its plant card moved from its field's middle along the eave (m, + = right) and up the slope (#335). */
   plant_right?: number;
   plant_up?: number;
+  /** Energie Pro, inverter: where its cable ends – the meter (null, default) or the grid point (#841). */
+  cable_to?: "meter" | "grid" | null;
   status?: EntityRef;
   /** Robot vacuum: sensor naming the room it cleans right now (null = automatic, "none" = the dock's room). */
   room_sensor?: EntityRef;
@@ -317,6 +345,11 @@ export interface Furniture {
   scale?: number;
   /** What a module keeps for this item (its settings, the entities it found), by the module's id. */
   mods?: ModuleData | null;
+  /**
+   * The look of a placed camera (its entity id): the camera keeps its pin with everything set there, this item is only
+   * how it looks – it moves and turns with the camera and goes with it (#779).
+   */
+  look_of?: string | null;
   /** Parking spots: a sensor naming the kind of vehicle, and which vehicle each state means. */
   type_entity?: string | null;
   types?: { state: string; vehicle: string }[];
@@ -328,7 +361,7 @@ export type LampMount = "ceiling" | "floor" | "table" | "wall";
 export type ModuleData = Record<string, Record<string, unknown>>;
 
 /** How a device's marker shows in 3D (null = automatic by the marker mode). */
-export const MARKER_SHOWS = ["always", "no_power", "never"] as const;
+export const MARKER_SHOWS = ["always", "active", "no_power", "never"] as const;
 export type MarkerShow = (typeof MARKER_SHOWS)[number];
 
 export interface Placement {
@@ -370,6 +403,10 @@ export interface Placement {
   cone?: boolean | null;
   /** Cameras: detection pins (person, car, animal) over the camera (null = yes); false leaves only the wedge turning red (#267). */
   detect_pins?: boolean | null;
+  /** Cameras (Kamera-Cockpit): a new detection opens the camera's picture as a small pop-up for a while (#442, off by default). */
+  detect_popup?: boolean;
+  /** Cameras: the detection sensors that count, chosen by hand (any device's); null = those of the camera's device (#815). */
+  detect_sensors?: string[] | null;
 }
 
 export interface Background {
@@ -411,6 +448,8 @@ export interface FreeWall {
   thickness?: number | null;
   /** Height in metres (null = full floor height), e.g. a half-height wall or a counter. */
   height?: number | null;
+  /** A sloping top (#834): the height at end a and at end b, straight in between; null = the plain height. */
+  slope?: [number, number] | null;
 }
 
 /** "custom": the roof is made of sections (wings of an L- or T-shaped house, a barn, a lean-to …). */
@@ -448,6 +487,11 @@ export interface RoofSection {
   base: number;
   /** Overhang beyond the walls (null = the roof setting). */
   overhang?: number | null;
+  /**
+   * Overhang per side set by hand (#863), in the order a, b, u0, u1: a number wins over the automatic one (the
+   * overhang above, none against a taller part of the house); null or a missing list = automatic.
+   */
+  overhang_sides?: (number | null)[] | null;
   /** Sides a and b swapped: side a is the high coordinate (a pent roof then rises the other way). */
   flip?: boolean;
   /**
@@ -484,6 +528,12 @@ export interface RoofSettings {
   overhang: number;
   /** Gable roof: ridge along the long side (default) or across, along the short side (terraced houses). */
   ridge?: "long" | "short" | null;
+  /**
+   * The footprint a flat or gable roof spans [x0, z0, x1, z1] (the top floor's rooms, without walls and overhang)
+   * when it is not that of the rooms present: a card that shows only some rooms keeps the whole house's roof over
+   * them (#997). Never saved; set by roomsOnly.
+   */
+  frame?: [number, number, number, number] | null;
   /** Roof sections of a "custom" roof. */
   sections?: RoofSection[];
   /** Solar fields on the roof faces. */
@@ -740,6 +790,16 @@ export interface BuildingSettings {
   /** fake_on screens flicker and the "generic on" case flickers too (default on); off, both show a
    * plain static look instead, without losing any item's own fake_on flag. */
   fake_screens?: boolean;
+  /** The sun's arc over the house and the house's shadow on the ground (default on). */
+  sun_shadow?: boolean;
+  /** What the sun's arc and its compass ring stand around: the house (null, default) or everything drawn on the plot (#833). */
+  sun_arc?: "house" | "plot" | null;
+  /** At night lit rooms throw their light out of the windows onto the ground in front (default on). */
+  window_glow?: boolean;
+  /** Devices switch only in an opened room: in the house and floor views a tap opens the room instead (default off). */
+  tap_in_room?: boolean;
+  /** A short right click in the 3D view goes one step back (room → floor → house) instead of tapping (default off). */
+  right_click_back?: boolean;
   /** The ground around the house: its height and the earth around cellars. */
   terrain?: Terrain | null;
   /**
@@ -753,10 +813,14 @@ export interface BuildingSettings {
   person_look?: "figure" | "pin" | "off" | null;
   /** Fun pack "Halloween": the ghost that floats through the house now and then (on unless switched off). */
   halloween?: { ghost?: boolean } | null;
+  /** Fun pack "Winter & Christmas": fairy lights along the eaves, snow on roof and lawn, the New Year's firework (winter.ts). */
+  winter?: { roof_lights?: boolean; roof_entity?: string | null; roof_color?: boolean; roof_outline?: boolean; snow?: boolean; firework?: boolean } | null;
   /** Plan lock: rooms, walls, doors, windows and outdoor areas cannot be moved by accident. */
   lock_plan?: boolean;
   /** The camera the house view opens with (3D view, card, kiosk); null = fitted from the front left. */
   start_view?: StartView | null;
+  /** What a module keeps for the whole house (its settings), by the module's id. */
+  mods?: ModuleData | null;
 }
 
 /** A camera position around the house: azimuth and polar angle (radians) and the distance (m). */
@@ -903,6 +967,17 @@ export function outdoorGround(floor: Floor, x: number, z: number): number {
   return a ? outdoorTopAt(floor, a, x, z) : groundLevel(floor);
 }
 
+/**
+ * The surface seen from above at a point outside the rooms: an area cut out of another wins, else the highest of the
+ * areas lying there – a terrace drawn on a lawn is on top. The window light at night lies on it, not under it (#893).
+ */
+export function outdoorSurface(floor: Floor, x: number, z: number): number {
+  const inside = (floor.outdoor ?? []).filter((o) => !outdoorStanding(o.type) && o.type !== "pool" && pointInPolygon([x, z], o.points));
+  const cut = [...inside].reverse().find((o) => o.cut);
+  if (cut) return outdoorTopAt(floor, cut, x, z);
+  return inside.length ? Math.max(...inside.map((a) => outdoorTopAt(floor, a, x, z))) : groundLevel(floor);
+}
+
 /** Auto Pro: which entities tell the car's state; null = automatic (an entity of the car's Home Assistant device). */
 export interface CarLinks {
   /** Any entity of the car's device: the others are found beside it. */
@@ -915,6 +990,58 @@ export interface CarLinks {
   lock?: EntityRef;
   climate?: EntityRef;
   tracker?: EntityRef;
+}
+
+/** A gate: one leaf (a garden gate), two leaves (a driveway gate) or a leaf sliding along the fence. */
+export const GATE_KINDS = ["swing", "double", "slide"] as const;
+export type GateKind = (typeof GATE_KINDS)[number];
+
+/** A gate in a fence (#818): a gap in one of its edges, cut like a door in a wall, with a leaf that opens with its entity. */
+export interface FenceGate {
+  id: string;
+  /** The edge it sits in: from point `edge` to the next one, as drawn. */
+  edge: number;
+  /** Distance of the gate's middle from the edge's start, m. */
+  at: number;
+  width: number;
+  kind?: GateKind;
+  /** The hinge at the other end (a sliding leaf runs the other way). */
+  flip?: boolean;
+  /** Opens outwards instead of into the fenced area. */
+  outward?: boolean;
+  /** What opens it and tells its state: a cover (gate, garage), a switch, an input_boolean or a lock. */
+  entity?: EntityRef | null;
+  /** A contact that tells "open" (wins over the entity's state). */
+  contact?: EntityRef | null;
+  /** Seconds for a full run while only opening or closing is known (null = 4 s, sliding 15 s). */
+  time?: number | null;
+}
+
+/** Where a gate lies: its edge's ends and the gap along the edge (s0 … s1 from the edge's start), clamped into the edge. */
+export interface GateSpan {
+  gate: FenceGate;
+  p: Vec2;
+  q: Vec2;
+  s0: number;
+  s1: number;
+}
+
+export function gateSpans(a: OutdoorArea): GateSpan[] {
+  if (a.type !== "fence" || !a.gates?.length) return [];
+  const n = a.points.length;
+  const out: GateSpan[] = [];
+  for (const gate of a.gates) {
+    // an open fence has no closing edge
+    if (gate.edge < 0 || gate.edge >= n || (a.open && gate.edge === n - 1)) continue;
+    const p = a.points[gate.edge];
+    const q = a.points[(gate.edge + 1) % n];
+    const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (len < 0.4) continue;
+    const w = Math.min(Math.max(0.3, gate.width), len - 0.1);
+    const mid = Math.min(Math.max(w / 2 + 0.05, gate.at), len - w / 2 - 0.05);
+    out.push({ gate, p, q, s0: mid - w / 2, s1: mid + w / 2 });
+  }
+  return out;
 }
 
 /** Area outside the house (lawn, terrace, pool, hedge …), drawn like a room. */
@@ -935,6 +1062,8 @@ export interface OutdoorArea {
   open?: boolean;
   /** Pergola: diagonal X-bracing on every side. */
   bracing?: boolean;
+  /** Fences: gates cut into the edges (#818), each opening with its entity. */
+  gates?: FenceGate[];
   /** This area is cut out of every area beneath it that contains it (a wild patch or pond inside a lawn). */
   cut?: boolean;
   /** Pool: round or oval (chosen before drawing); its outline is made from its box and resized as a whole. */
@@ -1118,7 +1247,10 @@ export function poolShapePoints(shape: "rect" | "round" | "oval", x0: number, z0
 
 /** Energy flow: meter position and power sensors (W). Grid positive = import, battery positive = discharging. */
 export interface EnergySettings {
+  /** The meter spot of older plans, or the cable hub set by hand (with `hub_point`). */
   meter: { floor_id: string; x: number; z: number } | null;
+  /** The cables meet at `meter` (e.g. the house board) instead of the meter cabinet in the plan (default off, #841). */
+  hub_point?: boolean;
   grid: string | null;
   grid_invert: boolean;
   solar: string | null;
@@ -1145,6 +1277,23 @@ export interface Building {
   settings: BuildingSettings;
   energy: EnergySettings;
   presence: PresenceLink[];
+  /** Card templates: a dashboard card names one (option `template`) and takes its options from here (absent: none). */
+  card_templates?: CardTemplate[];
+}
+
+/** A dashboard card set up in the editor: a wall tablet only picks it, a change here reaches every tablet showing it. */
+export interface CardTemplate {
+  /** Named in the card's YAML (`template: kueche_fire`); made from the first name, kept when it is renamed. */
+  id: string;
+  name: string;
+  /** Earlier ids (the template was renamed): cards set up with them still find it. */
+  aliases?: string[];
+  /** The card's options (as its visual editor makes them), without `type`: what the tablets show. */
+  config: Partial<CardConfig>;
+  /** false: changes collect in `draft` and reach the tablets only with "Send to the tablets" (absent: live). */
+  live?: boolean;
+  /** The changes not sent yet (only while not live). */
+  draft?: Partial<CardConfig>;
 }
 
 export const DEFAULT_ENERGY: EnergySettings = {
@@ -1217,6 +1366,15 @@ export function roomTiles(floor: Floor, areas: { area_id: string; name: string }
  * Resizes a furniture item by dragging one corner (`corner`: signs of the corner in the item's own
  * frame) to a plan point; the opposite corner stays in place. Sizes snap to `grid`.
  */
+/** A corner of an item in the plan, optionally `out` metres further out along both of its sides. */
+export function furnitureCorner(f: Pick<Furniture, "x" | "z" | "w" | "d" | "rotation">, corner: [1 | -1, 1 | -1], out = 0): Vec2 {
+  const a = (f.rotation * Math.PI) / 180;
+  const [sx, sz] = corner;
+  const hw = f.w / 2 + out;
+  const hd = f.d / 2 + out;
+  return [f.x + sx * hw * Math.cos(a) - sz * hd * Math.sin(a), f.z + sx * hw * Math.sin(a) + sz * hd * Math.cos(a)];
+}
+
 export function resizeFurniture(f: Furniture, corner: [1 | -1, 1 | -1], p: Vec2, grid: number): Pick<Furniture, "x" | "z" | "w" | "d"> {
   const a = (f.rotation * Math.PI) / 180;
   const c = Math.cos(a);
@@ -1709,7 +1867,8 @@ export const OPENING_DEFAULTS = {
 /** Door looks: room doors, front doors (with glass, one or two sidelights), a glass door, a sliding door. */
 export const DOOR_STYLES = ["interior", "front", "front_glass", "sidelight", "sidelights", "glass", "sliding", "passage"] as const;
 /** "glass_wall": fixed floor-to-ceiling glazing without sashes, slim mullions (an indoor glass wall, #163). */
-export const WINDOW_STYLES = ["standard", "bars", "glass_wall"] as const;
+/** "slide": a lift-and-slide door or sliding window – one pane fixed, the other slides in front of it (#397, #361). */
+export const WINDOW_STYLES = ["standard", "bars", "glass_wall", "slide"] as const;
 /** Garage door looks: "sectional" hangs then folds flat under the ceiling; "up_over" is one rigid panel tilting up as a whole. */
 export const GARAGE_STYLES = ["sectional", "up_over"] as const;
 export type OpeningStyle = (typeof DOOR_STYLES)[number] | (typeof WINDOW_STYLES)[number] | (typeof GARAGE_STYLES)[number];
@@ -1782,6 +1941,8 @@ export const OPENING_PRESETS = {
   garage: { type: "garage", leaves: 1, width: 2.5, sill: 0, height: 2.1, style: "sectional" },
   garage_up_over: { type: "garage", leaves: 1, width: 2.5, sill: 0, height: 2.1, style: "up_over" },
   glass_wall: { type: "window", leaves: 1, width: 2.0, sill: 0, height: 2.4, style: "glass_wall" },
+  terrace_slide: { type: "window", leaves: 1, width: 2.4, sill: 0, height: 2.15, style: "slide" },
+  window_slide: { type: "window", leaves: 1, width: 1.6, sill: 0.9, height: 1.3, style: "slide" },
   gate: { type: "gate", leaves: 1, width: 1.0, sill: 0, height: 1.0 },
 } as const satisfies Record<string, { type: OpeningType; leaves: 1 | 2; width: number; sill: number; height: number; style?: OpeningStyle }>;
 
@@ -1792,6 +1953,7 @@ export function openingPreset(o: Pick<Opening, "type" | "leaves" | "sill" | "sty
   if (o.type === "gate") return "gate";
   if (o.type === "garage") return o.style === "up_over" ? "garage_up_over" : "garage";
   if (o.type === "window" && o.style === "glass_wall") return "glass_wall";
+  if (o.type === "window" && o.style === "slide") return o.sill < 0.1 ? "terrace_slide" : "window_slide";
   const two = o.leaves === 2;
   if (o.type === "door") {
     if (!two && o.style && isFrontDoor(o.style)) return "front";
@@ -1946,3 +2108,38 @@ export const LAMP_MODEL: Record<string, LampModel> = {
   sign_neon: "sign",
   led_strip: "strip",
 };
+
+/**
+ * A camera and its look (a furniture item, #779) stay together: when one of them moved or turned, the other follows;
+ * when the camera's pin is gone, its look goes too.
+ */
+export function syncCameraLooks(next: Building, base: Building): void {
+  for (const floor of next.floors) {
+    const before = base.floors.find((f) => f.id === floor.id);
+    floor.furniture = floor.furniture.filter((m) => {
+      if (!m.look_of) return true;
+      const pl = floor.placements.find((p) => p.entity_id === m.look_of);
+      if (!pl) return false;
+      const pl0 = before?.placements.find((p) => p.entity_id === m.look_of);
+      const m0 = before?.furniture.find((x) => x.id === m.id);
+      const camMoved = !pl0 || pl0.x !== pl.x || pl0.z !== pl.z || (pl0.rotation ?? 0) !== (pl.rotation ?? 0);
+      const lookMoved = !!m0 && (m0.x !== m.x || m0.z !== m.z || m0.rotation !== m.rotation);
+      if (lookMoved && !camMoved) {
+        pl.x = m.x;
+        pl.z = m.z;
+        pl.rotation = m.rotation;
+      } else {
+        m.x = pl.x;
+        m.z = pl.z;
+        m.rotation = pl.rotation ?? 0;
+      }
+      // the look hangs where the camera does: its middle at the symbol's height, under the ceiling for a ceiling
+      // camera (the same default heights as the pin's)
+      const ceiling = pl.mount === "ceiling";
+      const y = pl.y ?? (ceiling ? Math.max(0.5, floor.height - 0.05) : 2.2);
+      const mountY = Math.round(Math.max(0, ceiling && pl.y == null ? floor.height - m.h : y - m.h / 2) * 1000) / 1000;
+      if (m.mount_y !== mountY) m.mount_y = mountY;
+      return true;
+    });
+  }
+}
