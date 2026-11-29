@@ -14,6 +14,7 @@ from custom_components.neonplan3d.schema import (
     ROOM_SCHEMA,
     SETTINGS_SCHEMA,
     START_VIEW_SCHEMA,
+    image_ids,
 )
 
 ROOM = {"id": "r1", "name": "Bad", "area_id": None, "points": [[0, 0], [2, 0], [2, 2]], "floor_material": "tiles"}
@@ -238,6 +239,16 @@ def test_free_wall_keeps_its_slope() -> None:
         FREE_WALL_SCHEMA({**wall, "slope": [2.4, 0]})
 
 
+def test_free_wall_keeps_its_colour() -> None:
+    """A wall drawn on its own has a colour of its own (#1101); without one it stays as it was."""
+    wall = {"id": "w1", "a": [0, 0], "b": [2, 0]}
+    assert "color" not in FREE_WALL_SCHEMA(wall)
+    assert FREE_WALL_SCHEMA({**wall, "color": "#c27b5a"})["color"] == "#c27b5a"
+    assert FREE_WALL_SCHEMA({**wall, "color": None})["color"] is None
+    with pytest.raises(vol.Invalid):
+        FREE_WALL_SCHEMA({**wall, "color": "x" * 40})
+
+
 def test_live_director_triggers_and_live_picture() -> None:
     """Own triggers with a camera each (D615) and the live picture switch (D589)."""
     base = {"wall_exterior": 0.3, "wall_interior": 0.12, "grid": 0.05}
@@ -402,3 +413,51 @@ def test_card_templates_keep_the_card_options() -> None:
 def test_room_keeps_its_cleaning() -> None:
     assert ROOM_SCHEMA({**ROOM, "cleaning": "script.saug_bad"})["cleaning"] == "script.saug_bad"
     assert "cleaning" not in ROOM_SCHEMA(ROOM)
+
+
+def test_surroundings_from_the_map_are_kept_and_checked() -> None:
+    """The neighbourhood from OpenStreetMap: kept as sent, absent in old plans, a wrong kind of way is refused."""
+    base = {"wall_exterior": 0.3, "wall_interior": 0.12, "grid": 0.05}
+    surroundings = {
+        "on": True,
+        "lat": 48.137,
+        "lon": 11.575,
+        "at": 1763090000,
+        "radius": 150,
+        "x": 6.5,
+        "z": 4.0,
+        "own": 0,
+        "buildings": [{"p": [[-5, -4], [5, -4], [5, 4], [-5, 4]], "h": 7.5}],
+        "ways": [{"p": [[-50, -15], [50, -15]], "w": 6, "k": "road"}],
+        "areas": [{"p": [[-60, 20], [-30, 20], [-30, 50]], "k": "green"}],
+        "trees": [[10, 10]],
+    }
+    out = SETTINGS_SCHEMA({**base, "surroundings": surroundings})["surroundings"]
+    assert out["buildings"][0]["h"] == 7.5 and out["ways"][0]["k"] == "road" and out["own"] == 0
+    assert "surroundings" not in SETTINGS_SCHEMA(base)
+    with pytest.raises(vol.Invalid):
+        wrong = {**surroundings, "ways": [{"p": [[0, 0], [1, 1]], "w": 3, "k": "highway"}]}
+        SETTINGS_SCHEMA({**base, "surroundings": wrong})
+    # buildings hidden or shown by hand, and flat outlines instead of blocks
+    by_hand = {**surroundings, "hide": [0], "show": [], "flat": True}
+    picked = SETTINGS_SCHEMA({**base, "surroundings": by_hand})["surroundings"]
+    assert picked["hide"] == [0] and picked["flat"] is True
+    with pytest.raises(vol.Invalid):
+        SETTINGS_SCHEMA({**base, "surroundings": {**surroundings, "hide": [-1]}})
+
+
+def test_frame_photos_count_as_used_images() -> None:
+    """A picture frame's stored photos are images of the plan; URLs among its sources are not (#1327)."""
+    frame = {"frame_kind": "photo", "frame_source": "pic_ab12cd34, https://x/y.jpg,pic_zz99zz99"}
+    building = {"floors": [{"background": None, "furniture": [frame, {"frame_source": None}, {}]}]}
+    assert image_ids(building) == {"pic_ab12cd34", "pic_zz99zz99"}
+
+
+def test_image_ids_include_what_a_module_keeps_with_an_item() -> None:
+    """The picture frames module holds its photos under the item's mods: they count as used too (#1327)."""
+    frames = {"kind": "photo", "source": "pic_ab12cd34,https://x/y.jpg, pic_zz99zz99", "interval": 30}
+    item = {"mods": {"mastershort.frames": frames}}
+    area = {"mods": {"some.module": {"pictures": ["pic_area0001", "no picture"]}}}
+    settings = {"mods": {"some.module": {"logo": "pic_house001"}}}
+    building = {"floors": [{"furniture": [item], "outdoor": [area]}], "settings": settings}
+    assert image_ids(building) == {"pic_ab12cd34", "pic_zz99zz99", "pic_area0001", "pic_house001"}

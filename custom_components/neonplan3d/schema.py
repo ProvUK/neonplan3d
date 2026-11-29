@@ -7,6 +7,8 @@ so saving keeps working after a frontend update until Home Assistant restarts wi
 from __future__ import annotations
 
 import math
+import re
+from typing import Any
 
 import voluptuous as vol
 
@@ -68,6 +70,10 @@ ROOM_SCHEMA = vol.Schema(
         vol.Optional("cleaning"): vol.Any(None, vol.All(str, vol.Length(max=255))),
         vol.Required("points"): vol.All([_POINT], vol.Length(min=3, max=MAX_POINTS)),
         vol.Required("floor_material"): vol.All(str, vol.Length(max=32)),
+        # the room's name moved from its middle in the plan and in 3D (metres; None = in the middle)
+        vol.Optional("label_offset"): vol.Any(
+            None, vol.All([vol.All(vol.Coerce(float), vol.Range(min=-100, max=100))], vol.Length(min=2, max=2))
+        ),
         # the camera this room opens with when it is tapped (None = framed from above)
         vol.Optional("start_view", default=None): vol.Any(None, START_VIEW_SCHEMA),
         # entities shown in the room's panel although they are not in the plan
@@ -85,6 +91,11 @@ ROOM_SCHEMA = vol.Schema(
         ),
         # ceiling height of the room (None = the floor height)
         vol.Optional("ceiling_height"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=1, max=30))),
+        # colour of the room's side of each wall ("#rrggbb", None = wall_color), and of all its walls (homely styles)
+        vol.Optional("wall_colors"): vol.Any(
+            None, vol.All([vol.Any(None, vol.All(str, vol.Length(max=16)))], vol.Length(max=MAX_POINTS))
+        ),
+        vol.Optional("wall_color"): vol.Any(None, vol.All(str, vol.Length(max=16))),
         # thickness of the wall on each edge in m (None = the building's exterior / interior thickness)
         vol.Optional("wall_thickness"): vol.All(
             [vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0.02, max=1.5)))],
@@ -118,12 +129,9 @@ ROOM_SCHEMA = vol.Schema(
     extra=vol.ALLOW_EXTRA,
 )
 
-# door looks (room door, front doors with glass and sidelights, glass and sliding door), window looks
-# and garage door looks (sectional: hangs then folds flat under the ceiling; up_over: one rigid panel
-# tilting up as a whole)
+# door looks (room door, front doors with glass and sidelights, glass and sliding door) and window looks
 _OPENING_STYLES = ["interior", "front", "front_glass", "sidelight", "sidelights", "glass", "sliding", "passage"]
 _OPENING_STYLES += ["standard", "bars", "glass_wall", "slide"]
-_OPENING_STYLES += ["sectional", "up_over"]
 
 OPENING_SCHEMA = vol.Schema(
     {
@@ -151,6 +159,8 @@ OPENING_SCHEMA = vol.Schema(
         vol.Optional("top_hung", default=False): bool,
         # look: None = automatic (front door in an exterior wall, room door inside; plain window)
         vol.Optional("style", default=None): vol.Any(None, vol.In(_OPENING_STYLES)),
+        # a garage door: sectional (None) or up-and-over
+        vol.Optional("garage_kind"): vol.Any(None, vol.In(["sectional", "tilt"])),
         # front doors with sidelights: one on the hinge side, and the widths (None = automatic)
         vol.Optional("sidelight_hinge", default=False): bool,
         vol.Optional("sidelight_width", default=None): vol.Any(
@@ -169,6 +179,10 @@ OPENING_SCHEMA = vol.Schema(
         vol.Optional("position", default=None): vol.Any(None, vol.All(str, vol.Length(max=255))),
         # the position sensor counts the other way round (0 = open)
         vol.Optional("position_inverted", default=False): bool,
+        # a venetian blind whose cover reports its slats the other way round (0 = open): turned in 3D and the sliders
+        vol.Optional("slat_invert"): vol.Any(None, bool),
+        # where the blind sits: outside as a roller shutter (None) or inside the room as a roller shade
+        vol.Optional("blind_side"): vol.Any(None, vol.In(["inside", "outside"])),
         # windows: a sensor with the sash's tilt angle (degrees), the angle that counts as fully tilted,
         # an offset the sensor reports when closed, and the other sign
         vol.Optional("tilt_angle", default=None): _ENTITY_REF,
@@ -326,6 +340,25 @@ FURNITURE_SCHEMA = vol.Schema(
         # household: a waste bin's kind and colours, its calendar (Haushalt Pro); a mailbox's emptying door
         vol.Optional("bin_kind"): vol.Any(None, vol.In(WASTE_KINDS)),
         vol.Optional("bin_color"): vol.Any(None, vol.Match(r"^#[0-9a-fA-F]{6}$")),
+        # live parts of a pack item: the entity of each of its slots
+        vol.Optional("binds"): vol.Any(
+            None,
+            vol.All({vol.All(str, vol.Length(min=1, max=40)): vol.All(str, vol.Length(max=255))}, vol.Length(max=16)),
+        ),
+        # own colours in the homely styles: wood, fabric, fronts and the carcass ("body", 3.5; each "#rrggbb",
+        # missing = the look's own)
+        vol.Optional("finish"): vol.Any(
+            None,
+            vol.Schema(
+                {
+                    vol.Optional(k): vol.Any(None, vol.Match(r"^#[0-9a-fA-F]{6}$"))
+                    for k in ("wood", "fabric", "front", "body")
+                }
+            ),
+        ),
+        # a neon sign: its own text and the colour of its tubes
+        vol.Optional("sign_text"): vol.Any(None, vol.All(str, vol.Length(max=80))),
+        vol.Optional("sign_color"): vol.Any(None, vol.Match(r"^#[0-9a-fA-F]{6}$")),
         vol.Optional("bin_lid"): vol.Any(None, vol.Match(r"^#[0-9a-fA-F]{6}$")),
         vol.Optional("bin_source"): vol.Any(None, vol.All(str, vol.Length(max=255))),
         vol.Optional("bin_match"): vol.Any(None, vol.All(str, vol.Length(max=120))),
@@ -612,6 +645,8 @@ ROOF_SECTION_SCHEMA = vol.Schema(
         vol.Required("eave_b"): _HEIGHT,
         vol.Optional("pitch_a", default=35): vol.All(vol.Coerce(float), vol.Range(min=0, max=80)),
         vol.Optional("pitch_b", default=35): vol.All(vol.Coerce(float), vol.Range(min=0, max=80)),
+        # mansard: the slope of the upper part (None or missing = 30 degrees, the frontend keeps it in 5 ... 60, #1183)
+        vol.Optional("pitch_upper"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0, max=80))),
         vol.Required("base"): _HEIGHT,
         vol.Optional("overhang", default=None): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0, max=2))),
         # the overhang per side set by hand (a, b, u0, u1; None = automatic, #863)
@@ -778,6 +813,8 @@ FREE_WALL_SCHEMA = vol.Schema(
             None,
             vol.All([vol.All(vol.Coerce(float), vol.Range(min=0.05, max=20))], vol.Length(min=2, max=2)),
         ),
+        # colour of both sides (#1101, homely styles; None = the room's wall or the facade)
+        vol.Optional("color"): vol.Any(None, vol.All(str, vol.Length(max=16))),
     },
     extra=vol.ALLOW_EXTRA,
 )
@@ -806,6 +843,70 @@ FLOOR_SCHEMA = vol.Schema(
 )
 
 
+# the styles' text settings: the house's plan for day, evening and night, a helper entity, the facade colour
+_STYLE_TEXTS: dict[Any, Any] = {
+    vol.Optional(key): vol.Any(None, vol.All(str, vol.Length(max=64)))
+    for key in (
+        "style_day",
+        "style_evening",
+        "style_night",
+        "style_morning_at",
+        "style_evening_at",
+        "style_night_at",
+        "style_entity",
+        "facade_color",
+    )
+}
+
+
+# the neighbourhood from OpenStreetMap (surroundings.ts): map metres around the home, fetched once in the browser
+_SURROUND_POLY = vol.All([_POINT], vol.Length(min=2, max=MAX_POINTS))
+SURROUNDINGS_SCHEMA = vol.Schema(
+    {
+        vol.Required("on"): bool,
+        vol.Required("lat"): vol.All(vol.Coerce(float), vol.Range(min=-90, max=90)),
+        vol.Required("lon"): vol.All(vol.Coerce(float), vol.Range(min=-180, max=180)),
+        vol.Required("at"): vol.All(vol.Coerce(float), vol.Range(min=0)),
+        vol.Required("radius"): vol.All(vol.Coerce(float), vol.Range(min=20, max=600)),
+        vol.Required("x"): _COORD,
+        vol.Required("z"): _COORD,
+        vol.Optional("own"): vol.Any(None, vol.All(int, vol.Range(min=0))),
+        vol.Optional("hide"): vol.All([vol.All(int, vol.Range(min=0))], vol.Length(max=3000)),
+        vol.Optional("show"): vol.All([vol.All(int, vol.Range(min=0))], vol.Length(max=3000)),
+        vol.Optional("flat"): bool,
+        vol.Optional("roofs"): bool,
+        vol.Optional("y"): vol.All(vol.Coerce(float), vol.Range(min=-30, max=30)),
+        vol.Required("buildings"): vol.All(
+            [
+                vol.Schema(
+                    {
+                        vol.Required("p"): _SURROUND_POLY,
+                        vol.Required("h"): vol.All(vol.Coerce(float), vol.Range(min=0, max=400)),
+                    }
+                )
+            ],
+            vol.Length(max=3000),
+        ),
+        vol.Required("ways"): vol.All(
+            [
+                vol.Schema(
+                    {
+                        vol.Required("p"): _SURROUND_POLY,
+                        vol.Required("w"): vol.All(vol.Coerce(float), vol.Range(min=0, max=60)),
+                        vol.Required("k"): vol.In(["road", "path", "rail", "water"]),
+                    }
+                )
+            ],
+            vol.Length(max=3000),
+        ),
+        vol.Required("areas"): vol.All(
+            [vol.Schema({vol.Required("p"): _SURROUND_POLY, vol.Required("k"): vol.In(["water", "green", "wood"])})],
+            vol.Length(max=500),
+        ),
+        vol.Required("trees"): vol.All([_POINT], vol.Length(max=3000)),
+    }
+)
+
 SETTINGS_SCHEMA = vol.Schema(
     {
         vol.Required("wall_exterior"): vol.All(vol.Coerce(float), vol.Range(min=0.02, max=1)),
@@ -819,6 +920,9 @@ SETTINGS_SCHEMA = vol.Schema(
         vol.Optional("person_look", default=None): vol.Any(None, vol.In(["figure", "pin", "off"])),
         # plan lock: rooms, walls, doors, windows and outdoor areas cannot be moved by accident
         vol.Optional("lock_plan", default=False): bool,
+        # size of the room names in 3D (1 = as before)
+        vol.Optional("label_scale"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0.5, max=2))),
+        vol.Optional("surroundings"): vol.Any(None, SURROUNDINGS_SCHEMA),
         # stations and playlists for the speakers' quick menu (media_player.play_media type + content id)
         vol.Optional("media_presets", default=list): vol.All(
             [
@@ -874,6 +978,8 @@ SETTINGS_SCHEMA = vol.Schema(
         # show a plain static look instead, without losing any item's own fake_on flag
         vol.Optional("fake_screens", default=True): bool,
         vol.Optional("sun_shadow", default=True): bool,
+        vol.Optional("sky"): bool,
+        vol.Optional("flyin"): bool,
         # what the sun's arc and compass ring stand around: the house (None, default) or the whole plot (#833)
         vol.Optional("sun_arc"): vol.Any(None, vol.In(["house", "plot"])),
         vol.Optional("window_glow", default=True): bool,
@@ -892,10 +998,20 @@ SETTINGS_SCHEMA = vol.Schema(
                     # only the bins of the next pickup wear a tag; tags only from some days before (None = always)
                     vol.Optional("bin_next_only"): vol.Any(None, bool),
                     vol.Optional("bin_days"): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=0, max=60))),
+                    # calendars whose entries of today stand in the glass card "Today in the household"
+                    vol.Optional("calendars"): vol.Any(
+                        None, vol.All([vol.All(str, vol.Length(max=255))], vol.Length(max=10))
+                    ),
                 },
                 extra=vol.ALLOW_EXTRA,
             ),
         ),
+        # the styles: the house's plan for day, evening and night, how it switches, a helper entity naming the style,
+        # and the facade colour of the homely styles
+        **_STYLE_TEXTS,
+        vol.Optional("style_switch"): vol.Any(None, vol.In(["sun", "time"])),
+        # own styles: built-in ones adjusted and named (their settings are checked by the frontend)
+        vol.Optional("styles_custom"): vol.Any(None, vol.All([dict], vol.Length(max=40))),
         # the background behind the 3D house (None = the look's own sky): a colour, a gradient or a picture
         vol.Optional("backdrop", default=None): vol.Any(
             None,
@@ -1103,7 +1219,7 @@ def empty_building() -> dict:
 
 
 def image_ids(building: dict) -> set[str]:
-    """Return the ids of all images a building refers to: floor backgrounds and screen pictures."""
+    """Return the ids of all images a building refers to: floor backgrounds, screen pictures, frame photos."""
     ids = {floor["background"]["image_id"] for floor in building.get("floors", []) if floor.get("background")}
     for floor in building.get("floors", []):
         for item in floor.get("furniture", []):
@@ -1111,4 +1227,34 @@ def image_ids(building: dict) -> set[str]:
                 # a URL or a camera ("camera:<entity>") is no stored image
                 if not rule["image"].startswith(("http://", "https://", "camera:")):
                     ids.add(rule["image"])
+            # a digital picture frame's stored photos (ids among its sources, next to URLs): left out here they
+            # were cleared away as unused at the next start and the frame stayed grey (#1327)
+            for source in (item.get("frame_source") or "").split(","):
+                if source.strip().startswith("pic_"):
+                    ids.add(source.strip())
+            # ... and what a module keeps with the item: the picture frames module holds its photos there, not in
+            # frame_source, so 4.0.3 still cleared them away
+            ids |= _stored_pictures(item.get("mods"))
+        for area in floor.get("outdoor", []):
+            ids |= _stored_pictures(area.get("mods"))
+    ids |= _stored_pictures((building.get("settings") or {}).get("mods"))
     return ids
+
+
+_PICTURE_ID = re.compile(r"^pic_[A-Za-z0-9]{4,40}$")
+
+
+def _stored_pictures(value: Any, depth: int = 0) -> set[str]:
+    """Return the ids of stored pictures ("pic_…") anywhere in what a module keeps (also in a list as text)."""
+    if depth > 6:
+        return set()
+    if isinstance(value, str):
+        return {part.strip() for part in value.split(",") if _PICTURE_ID.match(part.strip())}
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        found: set[str] = set()
+        for entry in value:
+            found |= _stored_pictures(entry, depth + 1)
+        return found
+    return set()
