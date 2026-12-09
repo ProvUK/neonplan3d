@@ -301,9 +301,9 @@ export type ClimateKey = keyof typeof CLIMATE_CLASSES;
 
 /** Device domains that show a device is no room sensor (a heat pump, a 3D printer, a TV …). */
 const NOT_A_ROOM_SENSOR = new Set(["climate", "water_heater", "switch", "button", "camera", "media_player", "vacuum", "light", "fan", "lawn_mower"]);
-/** Names of temperatures that are not the room's (flow, nozzle, CPU, outside …). */
+/** Names of temperatures that are not the room's (flow, nozzle, CPU, outside … and set points, which KNX gives as sensors, #1433). */
 const NOT_ROOM_NAME =
-  /(vorlauf|r(ü|ue)cklauf|flow|return|d(ü|ue)se|nozzle|hotend|extruder|druckbett|heatbed|(^|[^a-z])bed($|[^a-z])|chamber|cpu|gpu|chip|soc|akku|batter|wasser|water|kessel|boiler|au(ß|ss)en|outdoor|outside|abgas|exhaust|sole|brine|verdampfer|kondensat|verdichter|compressor|motor|k(ü|ue)hl|freezer|fridge|gefrier)/i;
+  /((^|[^a-z])soll|set[ _-]?point|target|ziel[ _-]?temp|vorlauf|r(ü|ue)cklauf|flow|return|d(ü|ue)se|nozzle|hotend|extruder|druckbett|heatbed|(^|[^a-z])bed($|[^a-z])|chamber|cpu|gpu|chip|soc|akku|batter|wasser|water|kessel|boiler|au(ß|ss)en|outdoor|outside|abgas|exhaust|sole|brine|verdampfer|kondensat|verdichter|compressor|motor|k(ü|ue)hl|freezer|fridge|gefrier)/i;
 
 /** Whether a sensor measures the room itself (not a device's inner temperature). */
 export function isRoomClimateSensor(hass: HomeAssistant, entityId: string): boolean {
@@ -456,6 +456,38 @@ export function isStatusSensor(st: HassEntity | undefined): boolean {
 export function vacuumCleaning(state: string | undefined): boolean {
   if (!state) return false;
   return state === "cleaning" || /clean|sweep|mop/.test(state.toLowerCase());
+}
+
+/**
+ * A smart plug with a power sensor: a switch (or input_boolean) linked to an item together with a power reading. The
+ * plug is on all day, so the watts say whether the thing behind it runs and glows, as "running from (watts)" says –
+ * not the plug (#1233).
+ */
+export function meteredSwitch(entity: string | null | undefined, watts: number | null): boolean {
+  return !!entity && watts !== null && /^(switch|input_boolean)\./.test(entity);
+}
+
+/**
+ * Whether an item's own display or status light is lit by its linked entity: behind a metered smart plug by the watts
+ * (`running`), otherwise while the entity is active. A built-in microwave, an AV receiver, a water pump or an integrated
+ * dishwasher lit their display by the plug alone, while everything without a display already went by the watts (#1233).
+ */
+export function displayOn(st: HassEntity | undefined, metered: boolean, running: boolean): boolean {
+  return metered ? running : isActive(st);
+}
+
+/**
+ * A water heater (D582) heats by its own action, a switch that is on, or the power it draws; it is "on" (a faint glow)
+ * while its entity is not off. Behind a metered smart plug only the watts count: the plug on alone is neither (#1233).
+ */
+export function waterHeating(st: HassEntity | undefined, watts: number | null, runW: number): { heating: boolean; on: boolean } {
+  if (st && meteredSwitch(st.entity_id, watts)) {
+    const heating = (watts ?? 0) > runW;
+    return { heating, on: heating };
+  }
+  const switched = !!st && kindOf(st.entity_id) === "switch" && st.state === "on";
+  const heating = st?.attributes.hvac_action === "heating" || switched || (watts ?? 0) > runW;
+  return { heating, on: heating || (!!st && !["off", "unavailable", "unknown"].includes(st.state)) };
 }
 
 /** "Active" drives the glow of a device marker: light on, cover open, heating, playing, window open … */
@@ -1068,13 +1100,16 @@ export interface AwningState {
  * Awnings: their cover's position (or that of a separate position sensor), and whether they run. A cover that only
  * reports open/closed and opening/closing moves along in 3D at its set run time.
  */
-export function awningStates(hass: HomeAssistant, floors: readonly Floor[]): Map<string, AwningState> {
+export function awningStates(hass: HomeAssistant, floors: readonly Floor[], links?: ReadonlyMap<string, { entity: string | null }>): Map<string, AwningState> {
   const out = new Map<string, AwningState>();
   for (const floor of floors)
     for (const f of floor.furniture) {
       // a motorised curtain or roll-down screen from a pack follows its cover the same way (#511)
       if (f.type !== "awning" && !packMotion(f.type)) continue;
-      const id = f.entity && f.entity !== "none" ? f.entity : null;
+      // `links`: the cover found by itself when the field is left on "Automatic" – the editor named it, a tap worked
+      // it, but the awning in 3D never moved
+      const picked = f.entity ?? links?.get(f.id)?.entity ?? null;
+      const id = picked && picked !== "none" ? picked : null;
       const st = id ? hass.states[id] : undefined;
       const time = f.awning_time ?? 20;
       if (!st || isUnavailable(st)) {
@@ -1277,6 +1312,19 @@ export function fanSpeed(st: HassEntity | undefined): number {
   if (!st || st.state !== "on") return 0;
   const pct = st.attributes.percentage;
   return typeof pct === "number" && Number.isFinite(pct) ? Math.max(0, Math.min(1, pct / 100)) : 0.6;
+}
+
+/**
+ * Whether a media player lights the screen of the furniture it is linked to (a TV, a smart display): while it plays,
+ * is paused or buffers, and while it is "on" (many TV integrations, Samsung and LG, never report more than that).
+ * "idle" is dark: a Music Assistant player with nothing queued, a cast target waiting (#1417) – except on a player
+ * that says it is a TV (Android TV, Fire TV report "idle" on their home screen, the picture is on); off, standby,
+ * unavailable and unknown are dark.
+ */
+export function mediaScreenLit(st: HassEntity | undefined): boolean {
+  if (!st) return false;
+  if (st.state === "idle") return st.attributes.device_class === "tv";
+  return ["playing", "paused", "buffering", "on"].includes(st.state);
 }
 
 /** Glow colour of a TV screen for the app that is running (brand colours of common apps). */
@@ -1539,6 +1587,8 @@ export function floorControls(hass: HomeAssistant, floor: Floor): { lights: stri
   }
   for (const pl of floor.placements) add(pl.entity_id);
   for (const f of floor.furniture) add(f.entity);
+  // a blind linked to its window by hand (not in the room's area): the phone's blinds page left it out (#1361)
+  for (const o of openingEntities(hass, [floor]).values()) add(o.cover);
   return { lights: [...lights], covers: [...covers] };
 }
 

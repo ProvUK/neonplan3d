@@ -4,6 +4,118 @@ All notable changes to NeonPlan 3D. The full notes in German and English are on 
 [releases page](https://github.com/Mastershort/neonplan3d/releases). Ideas and votes:
 [Discussions → Ideas](https://github.com/Mastershort/neonplan3d/discussions/categories/ideas).
 
+## 4.1.2
+
+Four fixes: the wall tablet keeps the floor you tapped, set points stay out of room temperatures, blue and violet keep their colour, and inner doors no longer count as open to the outside.
+
+### Fixed
+- **Wall tablet jumped back after waking:** since 4.0.8 the card shows the house at once after the screen woke, but Home Assistant can rebuild the dashboard more than once then – each time with a new card that started over from its start view, so a floor tapped in between was lost and a tap could seem to do nothing. A card put up by such a rebuild now carries on with the floor and room of the card it replaces (#1386, thanks skywalker0403 and LortusX).
+- **Room temperature mixed with the set point:** KNX gives a room's set point as a temperature sensor of its area, so the automatic room climate showed the mean of actual and set temperature. Sensors named as a set point (Soll…, setpoint, target) no longer count automatically; chosen by hand in the room they still do (#1433, thanks cb85de).
+- **Blue and violet finishes came out teal:** to stay out of the homely styles' rule that greys the neon look's dark navy leftovers, a dark blue or violet finish was given a lot of green. Violet is now left out of that rule and keeps its exact colour, and a deep blue only gets the smallest nudge out of it, so it stays blue (#1429, thanks AxelBlomTH).
+- **An inner door counted as open to the outside:** the leave check listed a bedroom door left open, and the window watch warned of the cold about a sliding door between the living room and the conservatory. NeonPlan now tells modules whether a door or window leads outside (in an outer wall, or a free wall with rooms on one side only); both modules use it from their next release (#1440, thanks TRusselo; #1439, thanks kex75).
+
+### For modules
+- Each opening from `host.openings()` carries `exterior` (false between two rooms); missing on older versions, so a module treats it as outside.
+
+## 4.1.1
+
+The trial card now shows right after the update – plus two fixes.
+
+### Fixed
+- **Trial card missing after the update to 4.1:** the extensions page shows what the last daily check with the shop brought, and that check waited up to a day after the update – so the trial was not offered yet. A shop answer from before 4.1 is now renewed a few minutes after the start, and the card appears at once. Already on 4.1.0? Tap *Check now* next to your key. Without a connected key the box *Free customer account* now also mentions the trial.
+- **Walls under a flat or parapet roof:** where such a roof lies lower than the floor's ceiling, the walls under it ended 14 cm below the roof and a strip of air showed between wall and roof. They now reach up to the roof slab (#1404, thanks murilokasper).
+- **Time travel showed 0 W at night:** a meter whose name contains "Standort" (the site, as Tesla and some inverters name their grid sensor) was taken for a place and left out of the past, so without sun and battery the house's consumption dropped to 0. A sensor with a unit or a state class now always counts as a meter (#1406, thanks 1970lexi; cause found by vavallee).
+
+## 4.1.0
+
+Try all extensions free for 7 days – started in NeonPlan, without payment details.
+
+### New
+- **7-day trial of all extensions:** every customer account that lacks an extension finds a card on the extensions page; *Start the trial* installs every Pro add-on and module it does not own for 7 days (bought ones are never touched) (no payment details, no automatic payment, once per account and installation). The furniture workshop's kits come as a preview (build and look, no saving), furniture packs are not part of it. During the trial the page shows the days left and marks each extension from it with *Trial*; a short note shows once two days before the end and once after it. When it ends the trial extensions go away by themselves – settings and plans stay. Tapping a locked Pro feature offers the trial first (needs the shop's matching update).
+- For packs: a signed pack may carry `valid_until` (it is not loaded after that moment and is removed; an expired pack is refused on install and import) and `preview`; a module reads the latter as `host.preview`, and the editor marks a preview module's pages.
+
+### Fixed
+- **Zoom style with the map's surroundings:** with the map ground on, walls and furniture stayed in the neon look when zooming in; now the whole house turns homely (#1372, thanks blitzwurst).
+- **Zoom style and own colours:** a part with a finish of its own (like a red gaming chair's cover in black) no longer shows its stock colour while the looks blend (#1250, thanks daene85).
+- **Smart plug with a power sensor:** a built-in microwave, oven tall unit, AV receiver, water pump, integrated dishwasher and hot water tank now light their display and count as running by the watts, not by the plug being on (#1233, thanks daene85).
+- **Locating and presence sensors:** a door in the plan with a contact that stays closed now blocks the way between its two rooms, so a sensor on the other side no longer moves anyone through it; the motion detection of a camera (e.g. Frigate `_motion`) no longer moves people at all – person detection and real presence sensors still do. Open the locating setup once after the update so it learns the doors' contacts (thanks to a user's detailed report).
+- **Style in the editor:** a style picked under *Settings → Styles* is now kept for the editor on this device; before, it was only a preview and the editor came back in Neon (#1187, thanks l-vizz).
+
+## 4.0.9
+
+The furniture workshop's kits show up for everyone now: in the extensions list they are marked "Only with the Supporter Pass" and lead to the pass.
+
+### Changed
+- **Kits of the furniture workshop in the extensions list:** the stair and kitchen kits are not sold on their own – they come with the Supporter Pass. NeonPlan now shows them under *For you in the shop* and on a locked kit with "Only with the Supporter Pass" and a link to the pass instead of a price (needs the shop's matching update, which follows with this version).
+
+## 4.0.8
+
+The furniture workshop gets its second kit: a kitchen kit, planned unit by unit like in a kitchen planner – exclusive to Supporter Pass holders, as a beta. Plus a round of fixes.
+
+### New
+- **Furniture workshop: Kitchen kit (supporter beta):** a line, L or U kitchen with or without an island starts as a proposal with sink, hob, dishwasher, tall and wall units. Each run is then shown from the front like the wall view: tap a unit to change type, width, front, colour and handle, move, duplicate, delete or insert units – about 30 unit types in the usual widths. Wall units stay out of the way of windows, the hob keeps its distance from corners, and a linked cooker makes the hob glow. Like the stair kit it comes only with the Supporter Pass.
+- For modules: a page field a module draws itself, a look select in the page's 3D preview, and cooking zones marked to glow at any height.
+
+### Fixed
+- **Reolink and other cameras could not be picked for a camera model:** since 4.0.6 a misplaced bracket filtered every camera entity out of the model's *Device* field, so the live director offered none (#1395, reported by Mcoolen101 and skywalker0403; #1325, reported by Majomat0807).
+- **A smart display glowed while its media player was idle:** a screen now lights while it plays, pauses, buffers or reports on; idle stays dark – except on players that say they are a TV, whose home screen reports idle (#1417, reported by chrisboyle).
+- **"Loading" after a wall tablet's screen woke:** when Home Assistant rebuilds the dashboard, a new card now shows the house the page already had at once and only checks it is current – most noticeable with card templates (#1386, reported by skywalker0403 and LortusX).
+- **The phone's blinds page missed blinds linked to a window by hand** (#1361, reported by Vicente-Ch).
+- **Fairy lights along a dormer inside the main roof:** a dormer's edges that run on inside the main roof stay dark now (#1315, reported by Atomiiik).
+- **Fairy lights went round a rectangle** on a flat roof shaped from the floor's outline; they now follow its real outline (#1390, reported by BudBundi).
+- **A slider in a device's menu over the 3D view turned the house** (#1405).
+
+## 4.0.7
+
+The furniture workshop: a page of its own to build furniture with a 3D view beside its form – the first kit is the stair kit, as a beta for supporters first.
+
+### New
+- **Furniture workshop (supporter beta):** the module "Furniture workshop: Stair kit" builds stairs to measure – straight, L and U shapes, winders, landings, space-saving and spiral stairs – on a page of its own under *Settings → Extensions*, with the stair in 3D beside the form that stays while you change it. Finished stairs appear in the furniture library under the new section *My furniture*, ready to place, also more than once; a change in the workshop applies to every copy in the plan.
+- For modules: a settings page of their own with a 3D preview and text fields, entries under *My furniture*, and a new kind of part – a polygon pushed along an axis (a plate of any outline, or a side view pushed across), drawn as one closed piece instead of layers of boxes.
+
+### Changed
+- **The editor and the card's visual editor load faster:** they take their texts from NeonPlan's main part, which is always there before them, instead of bringing a second copy – the editor is 141 KB smaller, the card's editor 196 KB → 55 KB, and a language file is fetched once.
+
+### Fixed
+- **Fairy lights hung in the air over the house** when the view came close: the roof fades out then, but its fairy lights and its snow stayed, floating in the roof's shape. They now fade with the roof (#1315, reported by Atomiiik).
+
+## 4.0.6
+
+A fix round with one new touch: a neon sign can show a value, a flat roof drawn on the floor's outline closes cleanly, fairy lights stay out from under other roofs, and a wall tablet waking up no longer builds the house again.
+
+### New
+- **A neon sign can show a value:** pick an entity under *Show the value of* and its value stands behind the sign's text – or where the text says `{}`, for example "Diesel {}" for a fuel price or the temperature outside. A sign without one stays as it was.
+- Plans can carry furniture of their own, made by modules; their openings into the floor above follow their real shape, and their size stays as the module made it (no size fields or handles for them). A module can offer entries in the furniture library, and a pack's plan symbol can draw a line strong like the arrow of the built-in stairs.
+
+### Changed
+- **A walk through the house starts looking across its room,** not out of it through a terrace door.
+
+### Fixed
+- **A wall stood up through a free-shaped flat roof:** a flat roof that took the floor's outline ends exactly on the outer wall faces, and a wall on that edge counted as beside the roof, so it rose through it with a slanting top. The roof now covers its own edge (#1389, reported by rolandarends; the same cause as the slanting wall under a higher parapet roof in #1355, reported by murilokasper).
+- **A balcony had a railing on all four sides** when the house behind it was two rooms, or a room and a covered patio: the railing was left out only where the middle of the back edge met a room. Now the whole edge counts – along rooms, inside them, or along a terrace or pergola – and a balcony standing on a terrace keeps its railing (#1393, reported by heger01).
+- **A camera model from the library could not be linked to a camera,** so the live director offered no camera at the door: its *Device* field listed no cameras. A camera or doorbell model now takes a Home Assistant camera there and becomes that camera's look – placed, with field of view and live director, as if the camera had been placed first. The live director also says that only placed cameras are listed (#1395, reported by Mcoolen101 and skywalker0403; #1325, reported by Majomat0807).
+- **Fairy lights on the roof hung where one roof runs under another** – along a dormer's edges inside the main roof, on the eave of a wing under the roof it meets. No bulb hangs any more where another roof is above the spot (#1315, reported by Atomiiik).
+- **"Take the floor's outline" did nothing for a flat roof** when a room has sides left open, such as a carport beside a garage: the walls did not close, so there was no outline. Open sides now count like walls for it (#1390, reported by BudBundi).
+- **A wall tablet showed "Loading" after its screen timeout** and put the house up anew for seconds each time the page came back. A plan that has not changed meanwhile is now kept as it is; one saved elsewhere is still taken (#1386, reported by skywalker0403).
+
+## 4.0.5
+
+A fix round: locating hears a Bluetooth stick plugged into the Home Assistant machine, dormers meet the roof in clean valleys, snow lies the same on every device, the editor stays quick with large lawns, and the library offers the bundle only for packs that are in it.
+
+### Fixed
+- **Locating reported "not heard" with a local Bluetooth adapter:** a USB stick or the built-in Bluetooth of the machine Home Assistant runs on keeps no timestamp per address, so everything it heard was skipped – only proxies and Shelly devices were read. The time now comes from Home Assistant's last record of the address when that record is the adapter's own (#1365, found with its cause by niaws).
+- **Snow lay on one device and not on another:** when it last snowed was remembered by each device for itself, so a tablet that showed NeonPlan during the snowfall kept its snow for days while the phone had none, and the memory went on under another weather entity. It now comes from Home Assistant's history of the weather entity – the same on every device (#1322, reported by PetrMa; #1380, reported by skywalker0403).
+- **"Room on its own" kept the roof over the room** when the room is on the top floor or the house has one storey (phone view and cards showing a single room); a view of some rooms only now shows no roof.
+- **A room door turned into a front door in a view of a single room:** with the neighbour room hidden its wall counted as an outer wall. A door between two rooms stays a room door (#1379, reported by rolandarends).
+- **Every picture in the furniture library stood on its head** on some browsers and graphics drivers, which hand a WebGL picture over with its rows from the bottom. The pictures are checked once and turned the right way up (#1370, reported by Orama1337).
+- **The library offered the bundle under a locked item of a pack the bundle does not hold** (newer packs such as Homelab). The bundle is only named for packs that are in it.
+- **A dormer's roof ran on inside the main roof,** and the slope under it was cut in a saw-tooth: a dormer or a lower cross gable now meets the slope like two wings – each keeps only what shows above the other, with a valley line where they meet, and nothing of the dormer hangs under the slope into the room. A lower roof drawn under a higher one (a garage's hip under the house's gable) no longer keeps its eave strip under that roof (#1315, reported by Atomiiik and johnlaur).
+- **Moving anything in the editor took seconds with large lawns** ("3D beside" open): the light of the lamps was worked out on a grid over the whole lawns, hundreds of thousands of cells nothing ever lights, at every change. The ground outside now takes light only near the house and near what stands on it, and a lamp is weighed only where its light arrives (#1330, reported by Smartzhang-github).
+- **Energy Pro showed "0 kWh today, peak 8 W"** for a plant whose sensors report in kW: today's statistics are now read in watts whatever the sensors' unit (#1376, reported by 1970lexi).
+- **An awning left on "Automatic" did not move in 3D:** the editor named the cover it found and a tap worked it, but the awning stood still. It follows that cover now.
+- **Locating, step 3:** with many devices the row "I am carrying" ran off to the side; it wraps now.
+- **"Error creating WebGL context"** now says what it is and what helps: the browser is providing no 3D graphics, the plan is fine (#1377).
+
 ## 4.0.4
 
 A fix round: picture frames keep their photos for good, floors move up and down the house, a lawn in a garden drawn as a room stays green, and the live director finds its way back.
